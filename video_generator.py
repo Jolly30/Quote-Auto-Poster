@@ -31,8 +31,10 @@ PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY")
 # ==========================================
 # VIDEO DURATION & MUSIC OPTIONS
 # ==========================================
-# Video duration in seconds (10 seconds is aesthetic and optimal for TikTok quote videos)
-VIDEO_DURATION = int(os.environ.get("VIDEO_DURATION", "10"))
+# Video duration in seconds: defaults to the selected audio's full length.
+# Set VIDEO_DURATION env var to override with a fixed duration (fallback: 10s if no audio).
+VIDEO_DURATION_ENV = os.environ.get("VIDEO_DURATION")
+VIDEO_DURATION = float(VIDEO_DURATION_ENV) if VIDEO_DURATION_ENV else 10.0
 
 # Background music volume (e.g. "0.8" for clean, full background music sound)
 MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.8"))
@@ -155,6 +157,29 @@ def check_requirements():
 
 # Audio extensions supported for background music
 AUDIO_EXTENSIONS = ('.mp3', '.m4a', '.ogg', '.wav', '.aac', '.flac')
+
+def get_audio_duration(audio_path):
+    """Return audio duration in seconds using ffprobe, or None if unavailable."""
+    if not audio_path or not os.path.exists(audio_path):
+        return None
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                audio_path
+            ],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        duration = float(result.stdout.strip())
+        if duration > 0:
+            return round(duration, 2)
+    except Exception as e:
+        log(f"WARNING: Could not detect audio duration for {audio_path}: {e}")
+    return None
 
 def is_burmese_text(text):
     """Detect if text contains Myanmar (Burmese) Unicode characters."""
@@ -1132,8 +1157,16 @@ if __name__ == "__main__":
         if os.path.exists("music.ogg"):
             selected_music = "music.ogg"
     
-    # 5. Render video locally via FFmpeg with custom font, background video & music
-    final_video = render_final_video(quote_display, font, video_file="background.mp4", output_file="final_post.mp4", music_file=selected_music, duration=VIDEO_DURATION)
+    # 5. Determine video duration (full length of selected audio unless VIDEO_DURATION is explicitly set)
+    target_duration = VIDEO_DURATION
+    if not VIDEO_DURATION_ENV and selected_music:
+        audio_len = get_audio_duration(selected_music)
+        if audio_len:
+            target_duration = audio_len
+            log(f"Using full audio length for video duration: {target_duration}s")
+
+    # 6. Render video locally via FFmpeg with custom font, background video & music
+    final_video = render_final_video(quote_display, font, video_file="background.mp4", output_file="final_post.mp4", music_file=selected_music, duration=target_duration)
     
     # 6. Upload compiled video to free cloud hosting
     direct_link = None
